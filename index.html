@@ -751,10 +751,10 @@
         <div class="msg-line" id="keyMsg"></div>
 
         <div class="contact-actions">
-          <a class="contact-btn tg" id="tgLink" href="https://t.me/YOUR_TELEGRAM_USERNAME" target="_blank" rel="noopener">
+          <a class="contact-btn tg" id="tgLink" href="https://t.me/+79613707561" target="_blank" rel="noopener">
             ✈️ Написать в Telegram
           </a>
-          <a class="contact-btn wa" id="waLink" href="https://wa.me/79000000000" target="_blank" rel="noopener">
+          <a class="contact-btn wa" id="waLink" href="https://wa.me/79613707561" target="_blank" rel="noopener">
             💬 Написать в WhatsApp
           </a>
         </div>
@@ -820,7 +820,7 @@
           Введите PIN-код мастера для доступа к статистике посетителей и генератору ключей:
         </div>
         <div class="key-row">
-          <input type="password" inputmode="numeric" class="key-input" id="adminPinInput" placeholder="PIN (по умолч. 1234)" />
+          <input type="password" inputmode="numeric" class="key-input" id="adminPinInput" placeholder="Введите PIN-код" />
           <button type="button" class="key-btn" id="adminLoginBtn">Войти</button>
         </div>
         <div class="msg-line err" id="adminPinMsg"></div>
@@ -835,7 +835,7 @@
             <button type="button" class="copy-mini" id="refreshStatsBtn" style="padding: 4px 8px; font-size: 11px;">↻ Обновить</button>
           </div>
           <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">
-            Видно только вам после ввода PIN-кода. Обычные покупатели эти цифры не видят.
+            Данные из вашей Google Таблицы. Видно только вам после ввода PIN-кода.
           </div>
 
           <div class="stats-grid">
@@ -898,17 +898,18 @@
   <script>
     (function () {
       // ============================================================
-      // НАСТРОЙКИ МАСТЕРА (подставь свои данные перед загрузкой)
+      // НАСТРОЙКИ МАСТЕРА
       // ============================================================
       const MASTER_CONFIG = {
         pin: "89613707561",                        // Твой личный PIN-код от статистики и ключей
-        secretSalt: "BRUDER_PVC_2026_OK",   // Секретная соль для проверки ключей
-        whatsappPhone: "79613707561",       // Номер WhatsApp в формате 79XXXXXXXXX
-        // Уникальное пространство имён счётчика в облаке (можешь оставить как есть)
-        analyticsNamespace: "ruzel_brudery_wheel_2026_private_stat"
+        secretSalt: "BRUDER_PVC_2026_OK",          // Секретная соль для проверки ключей
+        whatsappPhone: "79613707561",              // Номер WhatsApp в формате 79XXXXXXXXX
+        telegramUsername: "",                      // Если есть @ник в Telegram, впиши без @ (иначе откроет по номеру)
+        googleScriptUrl: "https://script.google.com/macros/s/AKfycbye9VIHdufDIu3SxptLAxqp5NUvznwN3AwUYnlM4rMAaintVwZ2Uh9Bvsx4P8bFME4b/exec"
       };
 
-            const SECTORS = [
+      // Шансы настроены так, чтобы чаще всего выпадали 5% и 10% (в сумме 70%)
+      const SECTORS = [
         { label: "Поилка",      full: "Поилка в подарок к брудеру",                   weight: 10, prefix: "POI" },
         { label: "Скидка 5%",   full: "Скидка 5% на ПВХ-брудер",                      weight: 42, prefix: "SK5" },
         { label: "Кормушка",    full: "Кормушка в подарок к брудеру",                 weight: 9,  prefix: "KOR" },
@@ -954,32 +955,27 @@
       let lastCouponText = "";
 
       // ============================================================
-      // СКРЫТАЯ АНАЛИТИКА ПОСЕТИТЕЛЕЙ И ПРОКРУТОК (только для мастера)
-      // Использует бесплатный облачный счётчик counterapi.dev
+      // СКРЫТАЯ АНАЛИТИКА ЧЕРЕЗ GOOGLE ТАБЛИЦУ
       // ============================================================
-      const COUNTER_BASE = "https://api.counterapi.dev/v1/" + encodeURIComponent(MASTER_CONFIG.analyticsNamespace);
-
-      function hitCounter(metric) {
+      function sendToSheet(payload) {
+        if (!MASTER_CONFIG.googleScriptUrl) return;
         try {
-          fetch(`${COUNTER_BASE}/${metric}/up`, { method: "GET", keepalive: true }).catch(() => {});
+          fetch(MASTER_CONFIG.googleScriptUrl, {
+            method: "POST",
+            mode: "no-cors",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(payload),
+            keepalive: true
+          }).catch(() => {});
         } catch (e) {}
       }
 
-      function readCounter(metric) {
-        return fetch(`${COUNTER_BASE}/${metric}`, { method: "GET" })
-          .then((r) => (r.ok ? r.json() : { count: 0 }))
-          .then((d) => (typeof d.count === "number" ? d.count : 0))
-          .catch(() => null);
-      }
-
       function trackPageVisit() {
-        // Считаем каждое открытие страницы
-        hitCounter("total_visits");
-        // Считаем уникального посетителя (1 раз на устройство/браузер)
+        sendToSheet({ type: "visit" });
         if (!state.visitorCounted) {
           state.visitorCounted = true;
           saveState();
-          hitCounter("unique_visitors");
+          sendToSheet({ type: "unique" });
         }
       }
 
@@ -992,24 +988,21 @@
         uEl.textContent = "...";
         vEl.textContent = "...";
         sEl.textContent = "...";
-        noteEl.textContent = "Загрузка актуальных данных...";
+        noteEl.textContent = "Загрузка данных из Google Таблицы...";
 
-        const [uniqueVal, visitsVal, spinsVal] = await Promise.all([
-          readCounter("unique_visitors"),
-          readCounter("total_visits"),
-          readCounter("total_spins")
-        ]);
-
-        if (uniqueVal === null && visitsVal === null && spinsVal === null) {
+        try {
+          const resp = await fetch(MASTER_CONFIG.googleScriptUrl, { method: "GET" });
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          const data = await resp.json();
+          uEl.textContent = typeof data.unique === "number" ? data.unique : 0;
+          vEl.textContent = typeof data.visits === "number" ? data.visits : 0;
+          sEl.textContent = typeof data.spins === "number" ? data.spins : 0;
+          noteEl.textContent = "Обновлено: " + formatNow();
+        } catch (err) {
           uEl.textContent = "—";
           vEl.textContent = "—";
           sEl.textContent = "—";
-          noteEl.textContent = "Не удалось связаться со счётчиком (проверьте интернет или отключите блокировщик рекламы).";
-        } else {
-          uEl.textContent = uniqueVal !== null ? uniqueVal : 0;
-          vEl.textContent = visitsVal !== null ? visitsVal : 0;
-          sEl.textContent = spinsVal !== null ? spinsVal : 0;
-          noteEl.textContent = "Обновлено: " + formatNow();
+          noteEl.textContent = "Не удалось загрузить статистику. Проверьте доступ «Все» в настройках скрипта.";
         }
       }
 
@@ -1057,10 +1050,12 @@
         const tgLink = document.getElementById("tgLink");
         const waLink = document.getElementById("waLink");
         const askText = encodeURIComponent("Здравствуйте! Хочу получить дополнительный ключ на 1 или 2 попытки в колесе бонусов для ПВХ-брудера.");
-        if (MASTER_CONFIG.telegramUsername && MASTER_CONFIG.telegramUsername !== "YOUR_TELEGRAM_USERNAME") {
+        if (MASTER_CONFIG.telegramUsername) {
           tgLink.href = "https://t.me/" + MASTER_CONFIG.telegramUsername.replace(/^@/, "") + "?text=" + askText;
+        } else if (MASTER_CONFIG.whatsappPhone) {
+          tgLink.href = "https://t.me/+" + MASTER_CONFIG.whatsappPhone.replace(/\D/g, "");
         }
-        if (MASTER_CONFIG.whatsappPhone && MASTER_CONFIG.whatsappPhone !== "79000000000") {
+        if (MASTER_CONFIG.whatsappPhone) {
           waLink.href = "https://wa.me/" + MASTER_CONFIG.whatsappPhone.replace(/\D/g, "") + "?text=" + askText;
         }
       }
@@ -1303,9 +1298,6 @@
         const winIndex = pickWeightedSector();
         const sector = SECTORS[winIndex];
 
-        // Фиксируем прокрутку в общей статистике мастера
-        hitCounter("total_spins");
-
         const sectorCenter = winIndex * 45 + 22.5;
         const jitter = (Math.random() - 0.5) * 24;
         const desiredMod = (360 - sectorCenter + jitter + 360) % 360;
@@ -1355,6 +1347,16 @@
             };
             state.history.push(record);
             saveState();
+
+            // Записываем прокрутку и приз в Google Таблицу
+            sendToSheet({
+              type: "spin",
+              attempt: attemptNum,
+              source: currentSpin.source,
+              prize: sector.full,
+              promo: promo
+            });
+
             renderUI();
             playWin();
             showWinModal(record);
